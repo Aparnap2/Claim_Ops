@@ -73,3 +73,9 @@ variable "push_audience" {
   type        = string
   default     = "claimops-worker"
 }
+
+variable "workflows_host" {
+  description = "Workflow provider base URL (or host:port). Required when env=prod: the service refuses to boot without it (KL-19 fail-closed). P6 must supply a reachable, authenticated endpoint; empty keeps the local emulator default in non-prod."
+  type        = string
+  default     = ""
+}
