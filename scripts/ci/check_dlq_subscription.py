@@ -35,8 +35,9 @@ ROOT = Path(__file__).resolve().parents[2]
 TF_DIR = ROOT / "infra" / "terraform"
 
 RESOURCE_RE = re.compile(r'resource\s+"(?P<type>[A-Za-z0-9_]+)"\s+"(?P<name>[A-Za-z0-9_-]+)"\s*\{')
-DEAD_LETTER_REF_RE = re.compile(r"dead_letter_topic\s*=\s*(?P<ref>[A-Za-z0-9_]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+)")
-TOPIC_REF_RE = re.compile(r"(?m)^\s*topic\s*=\s*(?P<ref>[A-Za-z0-9_]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+)")
+RESOURCE_REF = r"[A-Za-z0-9_]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_]+"
+DEAD_LETTER_REF_RE = re.compile(rf"dead_letter_topic\s*=\s*(?P<ref>{RESOURCE_REF})")
+TOPIC_REF_RE = re.compile(rf"(?m)^\s*topic\s*=\s*(?P<ref>{RESOURCE_REF})")
 RETENTION_RE = re.compile(r"(?m)^\s*message_retention_duration\s*=")
 EXPIRATION_BLOCK_RE = re.compile(r"expiration_policy\s*\{(?P<body>[^}]*)\}")
 NEVER_EXPIRE_TTL_RE = re.compile(r'ttl\s*=\s*"(?:|0s)"')
@@ -44,7 +45,9 @@ NEVER_EXPIRE_TTL_RE = re.compile(r'ttl\s*=\s*"(?:|0s)"')
 
 def _never_expires(body: str) -> bool:
     """True when an expiration_policy block sets ttl to empty or 0s (never)."""
-    return any(NEVER_EXPIRE_TTL_RE.search(m.group("body")) for m in EXPIRATION_BLOCK_RE.finditer(body))
+    return any(
+        NEVER_EXPIRE_TTL_RE.search(m.group("body")) for m in EXPIRATION_BLOCK_RE.finditer(body)
+    )
 
 
 @dataclass(frozen=True)
@@ -73,9 +76,15 @@ def _blocks(text: str, source: str) -> list[Block]:
                 depth -= 1
             i += 1
         if depth:
-            raise ValueError(f"{source}: unterminated block {match.group('type')}.{match.group('name')}")
+            kind = f"{match.group('type')}.{match.group('name')}"
+            raise ValueError(f"{source}: unterminated block {kind}")
         out.append(Block(match.group("type"), match.group("name"), text[match.end():i - 1], source))
     return out
+
+
+def topic_refs(sub: Block) -> set[str]:
+    """Every topic reference a subscription block declares."""
+    return {m.group("ref") for m in TOPIC_REF_RE.finditer(sub.body)}
 
 
 def violations(files: dict[str, str]) -> list[str]:
@@ -98,10 +107,10 @@ def violations(files: dict[str, str]) -> list[str]:
         print("check_dlq_subscription: no dead_letter_topic declared; nothing to verify")
 
     for topic_ref, origin in sorted(dead_topics.items()):
-        attached = [s for s in subs if any(m.group("ref") == topic_ref for m in TOPIC_REF_RE.finditer(s.body))]
+        attached = [s for s in subs if topic_ref in topic_refs(s)]
         if not attached:
             problems.append(
-                f"{origin} forwards to {topic_ref}, but no google_pubsub_subscription reads that topic. "
+                f"{origin} forwards to {topic_ref}, but no subscription reads it. "
                 "Pub/Sub discards messages published to a topic with no subscriber (KL-21)."
             )
             continue
@@ -109,12 +118,14 @@ def violations(files: dict[str, str]) -> list[str]:
             label = f"{s.source}:google_pubsub_subscription.{s.name}"
             if not _never_expires(s.body):
                 problems.append(
-                    f"{label} reads dead-letter topic {topic_ref} but has no `expiration_policy {{ ttl = \"\" }}`. "
-                    "Google deletes an idle subscription after 31 days; an idle DLQ subscription would erase itself."
+                    f"{label} reads dead-letter topic {topic_ref} but has no "
+                    '`expiration_policy { ttl = "" }`. Google deletes an idle subscription '
+                    "after 31 days; an idle DLQ subscription would erase itself."
                 )
             if not RETENTION_RE.search(s.body):
                 problems.append(
-                    f"{label} reads dead-letter topic {topic_ref} but sets no explicit message_retention_duration."
+                    f"{label} reads dead-letter topic {topic_ref} but sets no explicit "
+                    "message_retention_duration."
                 )
     return problems
 
@@ -163,7 +174,7 @@ resource "google_pubsub_subscription" "worker" {
     cases = [
         ("fix present", {"good.tf": good}, []),
         ("topic with no subscriber", {"bad.tf": no_subscriber},
-         ["no google_pubsub_subscription reads that topic"]),
+         ["no subscription reads it"]),
         ("expiring subscription", {"bad.tf": expiring},
          ["has no `expiration_policy"]),
     ]
@@ -173,7 +184,10 @@ resource "google_pubsub_subscription" "worker" {
         ok = all(any(fragment in g for g in got) for fragment in expected) if expected else not got
         if not ok:
             failed += 1
-            print(f"self-test FAILED: {label}\n  expected: {expected}\n  got: {got}", file=sys.stderr)
+            print(
+                f"self-test FAILED: {label}\n  expected: {expected}\n  got: {got}",
+                file=sys.stderr,
+            )
         else:
             print(f"self-test ok: {label}")
     return 1 if failed else 0
