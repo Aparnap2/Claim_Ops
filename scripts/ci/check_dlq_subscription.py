@@ -78,7 +78,9 @@ def _blocks(text: str, source: str) -> list[Block]:
         if depth:
             kind = f"{match.group('type')}.{match.group('name')}"
             raise ValueError(f"{source}: unterminated block {kind}")
-        out.append(Block(match.group("type"), match.group("name"), text[match.end():i - 1], source))
+        out.append(
+            Block(match.group("type"), match.group("name"), text[match.end() : i - 1], source)
+        )
     return out
 
 
@@ -173,10 +175,8 @@ resource "google_pubsub_subscription" "worker" {
 """
     cases = [
         ("fix present", {"good.tf": good}, []),
-        ("topic with no subscriber", {"bad.tf": no_subscriber},
-         ["no subscription reads it"]),
-        ("expiring subscription", {"bad.tf": expiring},
-         ["has no `expiration_policy"]),
+        ("topic with no subscriber", {"bad.tf": no_subscriber}, ["no subscription reads it"]),
+        ("expiring subscription", {"bad.tf": expiring}, ["has no `expiration_policy"]),
     ]
     failed = 0
     for label, files, expected in cases:
