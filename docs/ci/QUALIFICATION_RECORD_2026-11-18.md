@@ -235,9 +235,11 @@ SHA. After the record was written, KL-19 was remediated on the stacked branch
 - `cmd/api` and `cmd/worker` call `BuildProductionProcessor` with a GCW
   provider. `config.Load` rejects `APP_ENV=prod` without
   `WORKFLOWS_EMULATOR_HOST` and rejects non-http(s) endpoints.
-- The four lifecycle tests now construct through `BuildProductionProcessor`
-  (only the provider is supplied) and still observe `Envelopes=1`,
-  `Launches=1`, and one execution with unchanged canonical snapshots
+- The three full-chain lifecycle tests now construct through
+  `BuildProductionProcessor` (only the provider is supplied) and still observe
+  `Envelopes=1`, `Launches=1`, and one execution with unchanged canonical
+  snapshots. The Tier-1 negative control deliberately builds a bare processor
+  and asserts `RECEIVED`.
   (`Status:EXCEPTION Version:5 Events:5 Audit:4 ClaimOutbox:2`).
 
 ### Advisory drift during remediation

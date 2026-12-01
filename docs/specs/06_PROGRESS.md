@@ -175,7 +175,7 @@ release status changes; PR-check green on a branch tip is not a release gate
 
 - [x] **P0** — repository baseline gates green on the candidate SHA `2374666` (`ci` 44305412469: deterministic + terraform; `security` 44305412065: static + govulncheck + pip-audit + security-delta). Candidate SHA only; no release-gate run exists.
 - [x] **P1** — local emulator parity: designated emulator-gated packages executed with zero skips (`emulator-services` 44305412988; `pass=5 skip=0` and `pass=2 skip=0`).
-- [x] **P2 / P2.1** — lifecycle E2E to a durable `EXCEPTION`, plus restart-redelivery idempotency and no-ack-on-persistence-failure, all four tests `--- PASS` in the same run. Component-level only: see P3/KL-19.
+- [x] **P2 / P2.1** — lifecycle E2E to a durable `EXCEPTION`, plus restart-redelivery idempotency and no-ack-on-persistence-failure, all four tests `--- PASS` in the same run. The three full-chain tests now build through `BuildProductionProcessor`; the Tier-1 negative control is deliberately bare. See P3/KL-19.
 - [x] **P3** — exact-SHA evidence record written, with limitations, owner decisions, and a fail-closed NOT QUALIFIED verdict. Discovered release blocker: production `Processor.Launcher` is nil (#208, KL-19). The **wiring** is fixed at `e8bc871` (`BuildProductionProcessor` + entrypoints, fail-closed config); real-GCP provider authentication remains P6, and the release verdict is unchanged.
 - [ ] **P4** — security depth: OWASP ASVS L2 mapping, authorization matrix, threat model. **Registered only, not started.**
 - [ ] **P5** — resilience/load: throughput, broker outage, dependency timeouts, chaos. **Registered only, not started.**
