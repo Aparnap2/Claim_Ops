@@ -118,7 +118,7 @@ _ = provider.SendCallback(ctx, callbackID, map[string]string{"action":"approve"}
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `WORKFLOWS_EMULATOR_HOST` | `""` (provider defaults to `http://localhost:8787` when used) | GCW host; may be `localhost:8787` or `http://gcw-emulator:8787` inside Docker network |
+| `WORKFLOWS_EMULATOR_HOST` | `""` (provider defaults to `http://localhost:8787` when used) | GCW host; may be `localhost:8787` or `http://gcw-emulator:8787` inside Docker network. **Required when `APP_ENV=prod`**: the service fails closed at boot otherwise (KL-19). |
 | `WORKFLOWS_PROJECT` | `my-project` | GCW project |
 | `WORKFLOWS_LOCATION` | `us-central1` | GCW location |
 | `AGENT_URL` | `http://localhost:8081` | Agent service URL (workflow `http.post` to `/v1/investigations`) |

@@ -32,6 +32,19 @@ resource "google_cloud_run_v2_service" "api" {
         value = var.project_id
       }
       env {
+        # KL-19: required when env=prod; empty is a fail-closed boot error.
+        name  = "WORKFLOWS_EMULATOR_HOST"
+        value = var.workflows_host
+      }
+      env {
+        name  = "WORKFLOWS_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "WORKFLOWS_LOCATION"
+        value = var.region
+      }
+      env {
         name  = "GCS_BUCKET_DOCUMENTS"
         value = google_storage_bucket.documents.name
       }
@@ -97,6 +110,19 @@ resource "google_cloud_run_v2_service" "worker" {
       env {
         name  = "GCP_PROJECT"
         value = var.project_id
+      }
+      env {
+        # KL-19: required when env=prod; empty is a fail-closed boot error.
+        name  = "WORKFLOWS_EMULATOR_HOST"
+        value = var.workflows_host
+      }
+      env {
+        name  = "WORKFLOWS_PROJECT"
+        value = var.project_id
+      }
+      env {
+        name  = "WORKFLOWS_LOCATION"
+        value = var.region
       }
       env {
         name  = "GCS_BUCKET_DOCUMENTS"

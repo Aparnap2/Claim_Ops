@@ -57,7 +57,6 @@ import (
 	"claimops-api/internal/claims"
 	"claimops-api/internal/handlers"
 	"claimops-api/internal/ingest"
-	"claimops-api/internal/investigate"
 	"claimops-api/internal/outbox"
 	"claimops-api/internal/parser/liteparse"
 	"claimops-api/internal/repository/postgres"
@@ -734,11 +733,12 @@ func (s *lifecycleOutboxStore) MarkFailed(ctx context.Context, id, lastErr strin
 // grants are restored the redelivered event must complete with exactly the
 // canonical single-success effects — no partial state from the failed attempt.
 //
-// Both tests wire the REAL investigate.Launcher over the REAL PG envelope and
-// launch stores, with a counting in-memory WorkflowProvider standing in for
-// GCW. Production wiring currently leaves Processor.Launcher nil (cmd/api and
-// cmd/worker), so this exercises the launch-dedupe COMPONENT contract, not the
-// application wiring; the unwired launcher is recorded as a known limitation.
+// The full-chain tests build through BuildProductionProcessor with only the
+// workflow provider supplied, so the production constructor builds the REAL
+// investigate.Launcher over the REAL PG envelope and launch stores (the
+// counting in-memory provider stands in for GCW). The Tier-1 negative control
+// deliberately builds a bare worker.Processor and asserts RECEIVED, so it does
+// not touch the launch edge.
 // ---------------------------------------------------------------------------
 
 // lifecycleAckWindow is twice the emulator's effective ack deadline. The
@@ -1110,21 +1110,24 @@ func newLifecycleRigWithPool(t *testing.T, pool *pgxpool.Pool) *lifecycleRig {
 func (r *lifecycleRig) newProcessor(t *testing.T) *worker.Processor {
 	t.Helper()
 	liteParser := liteparse.New(liteparse.NewExecRunner(lifecyclePyBin, lifecycleShimPath, 0), 0)
-	full, err := BuildFullProcessor(ProcessorDeps{
+	full, err := BuildProductionProcessor(ProcessorDeps{
 		Blobs:         r.blobs,
 		Pool:          r.pool,
 		PolicyBaseURL: mockoonURL(),
 		Parser:        liteParser,
+		// KL-19: pass only the provider. The production constructor builds
+		// the launcher over the real PG envelope/launch stores, so these
+		// lifecycle proofs exercise the entrypoint's construction path
+		// instead of a hand-wired launcher.
+		Workflows:  r.provider,
+		WorkflowID: "claim-investigation",
 	})
 	if err != nil {
-		t.Fatalf("BuildFullProcessor: %v", err)
+		t.Fatalf("BuildProductionProcessor: %v", err)
 	}
-	full.Processor.WorkflowID = "claim-investigation"
-	full.Processor.Launcher = investigate.NewLauncher(
-		investigate.NewPGEnvelopeStore(r.pool),
-		r.provider,
-		investigate.NewPGLaunchStore(r.pool),
-	)
+	if full.Processor.Launcher == nil {
+		t.Fatal("production processor launcher is nil: launch edge is not wired")
+	}
 	return full.Processor
 }
 

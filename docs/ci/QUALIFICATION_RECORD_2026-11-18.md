@@ -208,8 +208,10 @@ today:
    `EVIDENCE_COMPLETE_NOT_A_RELEASE` or better, with M1–M9 all `pass`
    — including M8 (`qualification.yml` sentinel lines) and M9 (posture record
    fresh **and** `Suite result: **success**`).
-2. KL-01, KL-02, KL-03, KL-10, KL-17 and KL-19 cleared or explicitly accepted
-   in writing with their impact stated in the release note.
+2. KL-01, KL-02, KL-03, KL-10 and KL-17 cleared or explicitly accepted in
+   writing with their impact stated in the release note. (KL-19 is cleared on
+   the stacked remediation branch at `e8bc871` — see §9 — but that branch is
+   not a release SHA.)
 3. KL-09/KL-11 (live model evidence) resolved or explicitly scoped out for the
    release, with H3 attestation recording that scope decision.
 4. P4 security evidence (ASVS L2 mapping, authorization matrix) — not started.
@@ -218,3 +220,40 @@ today:
 
 Until then the release status in `docs/specs/06_PROGRESS.md` and issue #163
 remains **NOT QUALIFIED**, and PR #203 remains a draft.
+
+## 9. Post-record remediation — KL-19 wired (`e8bc871`)
+
+This record's candidate is `2374666`, and §4's KL-19 row is accurate for that
+SHA. After the record was written, KL-19 was remediated on the stacked branch
+`fix/kl-19-launcher-wiring`:
+
+- `ProcessorDeps` carries `Launcher`/`Workflows`/`WorkflowID`.
+  `BuildFullProcessor` constructs the production launcher over the PG
+  envelope/launch stores when a provider is supplied, and
+  `BuildProductionProcessor` fails closed with `ErrLauncherUnconfigured` when
+  neither is configured.
+- `cmd/api` and `cmd/worker` call `BuildProductionProcessor` with a GCW
+  provider. `config.Load` rejects `APP_ENV=prod` without
+  `WORKFLOWS_EMULATOR_HOST` and rejects non-http(s) endpoints.
+- The three full-chain lifecycle tests now construct through
+  `BuildProductionProcessor` (only the provider is supplied) and still observe
+  `Envelopes=1`, `Launches=1`, and one execution with unchanged canonical
+  snapshots. The Tier-1 negative control deliberately builds a bare processor
+  and asserts `RECEIVED`.
+  (`Status:EXCEPTION Version:5 Events:5 Audit:4 ClaimOutbox:2`).
+
+### Advisory drift during remediation
+
+The Go vulnerability database moved after this record was written:
+`GO-2026-6974` (CVE-2026-128085) affects `go.opentelemetry.io/otel/sdk` and
+`go.opentelemetry.io/otel/trace` v1.45.0 — the versions present at `2374666` —
+and is reachable through the Pub/Sub subscriber/publisher and
+`http.Client.Do`. §3's "0 reachable" is therefore true of the scan that ran,
+not of the library versions. `be4880d` bumps the otel modules to v1.47.0;
+`govulncheck` v1.9.0 on `go1.27.4` reports zero reachable vulnerabilities on
+the remediation branch.
+
+This does **not** change the verdict for `2374666`, and it does not qualify a
+release. The remaining provider gap is real-GCP authentication and behaviour
+(KL-15 / P6), and no `release-gate` run exists on any merged SHA.
+

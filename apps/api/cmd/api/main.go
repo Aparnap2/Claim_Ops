@@ -24,6 +24,7 @@ import (
 	"claimops-api/internal/observability"
 	"claimops-api/internal/outbox"
 	"claimops-api/internal/repository/postgres"
+	"claimops-api/internal/workflow"
 
 	"cloud.google.com/go/pubsub"
 	"cloud.google.com/go/storage"
@@ -139,11 +140,16 @@ func startTransportPlane(ctx context.Context, cfg config.Config, svc *ingest.Ser
 	)
 	go runDispatcher(ctx, disp, cfg.OutboxPollMS)
 
-	full, err := app.BuildFullProcessor(app.ProcessorDeps{
+	full, err := app.BuildProductionProcessor(app.ProcessorDeps{
 		Blobs:         svc.Blobs,
 		Pool:          svc.Pool,
 		PolicyBaseURL: cfg.PolicyBaseURL,
 		WebhookSecret: cfg.HITLWebhookSecret,
+		// KL-19: arm the persist-then-launch edge. The launcher is
+		// constructed inside BuildProductionProcessor over the real PG
+		// stores; only the provider is supplied here.
+		Workflows: workflow.NewGCWProvider(
+			cfg.WorkflowsEmulatorHost, cfg.WorkflowsProject, cfg.WorkflowsLocation),
 	})
 	if err != nil {
 		wpool.Close()

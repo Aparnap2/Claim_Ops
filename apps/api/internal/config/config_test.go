@@ -53,7 +53,27 @@ func TestLoadPushValidation(t *testing.T) {
 	}
 	t.Setenv("PUSH_AUTH_MODE", "none")
 	t.Setenv("APP_ENV", "prod")
+	t.Setenv("WORKFLOWS_EMULATOR_HOST", "http://localhost:8787")
 	if _, err := Load(); err == nil {
 		t.Fatal("expected error for none+prod")
+	}
+}
+
+func TestLoadRejectsProdWithoutWorkflowHost(t *testing.T) {
+	t.Setenv("APP_ENV", "prod")
+	t.Setenv("PUSH_AUTH_MODE", "oidc")
+	t.Setenv("PUSH_AUDIENCE", "https://worker.example")
+	t.Setenv("PUSH_SERVICE_ACCOUNT", "push@proj.iam.gserviceaccount.com")
+	t.Setenv("WORKFLOWS_EMULATOR_HOST", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for APP_ENV=prod without WORKFLOWS_EMULATOR_HOST")
+	}
+	t.Setenv("WORKFLOWS_EMULATOR_HOST", "ftp://workflows.example")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected error for non-http WORKFLOWS_EMULATOR_HOST")
+	}
+	t.Setenv("WORKFLOWS_EMULATOR_HOST", "workflows.example:8787")
+	if _, err := Load(); err != nil {
+		t.Fatalf("host:port workflow endpoint rejected: %v", err)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"claimops-api/internal/handlers"
 	"claimops-api/internal/metrics"
 	"claimops-api/internal/middleware"
+	"claimops-api/internal/workflow"
 
 	"cloud.google.com/go/storage"
 	"github.com/gofiber/fiber/v2"
@@ -53,13 +54,18 @@ func main() {
 	}
 	defer sclient.Close()
 
-	full, err := app.BuildFullProcessor(app.ProcessorDeps{
+	full, err := app.BuildProductionProcessor(app.ProcessorDeps{
 		Blobs:         gcsblob.New(cfg.GCSBucketDocuments, sclient),
 		Pool:          pool,
 		PolicyBaseURL: cfg.PolicyBaseURL,
 		// S5/APA-26: same out-of-band channel as the API's
 		// HITL_WEBHOOK_SECRET; empty disables expire-auth minting.
 		WebhookSecret: cfg.HITLWebhookSecret,
+		// KL-19: arm the persist-then-launch edge. The launcher is
+		// constructed inside BuildProductionProcessor over the real PG
+		// stores; only the provider is supplied here.
+		Workflows: workflow.NewGCWProvider(
+			cfg.WorkflowsEmulatorHost, cfg.WorkflowsProject, cfg.WorkflowsLocation),
 	})
 	if err != nil {
 		log.Fatalf("worker: full processor: %v", err)
