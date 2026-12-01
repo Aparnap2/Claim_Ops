@@ -35,7 +35,12 @@ REQUIRED_PACKAGES: tuple[str, ...] = (
 # The designated tests that prove a real emulator-backed operation occurred.
 # These must appear as `--- PASS` (never `--- SKIP`).
 REQUIRED_NAMED_TESTS: dict[str, tuple[str, ...]] = {
-    "./internal/adapters/pubsubadapter": ("TestEmulatorPublishReceiveRoundTrip",),
+    "./internal/adapters/pubsubadapter": (
+        "TestEmulatorPublishReceiveRoundTrip",
+        # KL-21: the dead-letter subscription must be pullable and acked
+        # messages must not redeliver. Forwarding itself is a P6 check.
+        "TestEmulatorDLQSubscriptionPullAck",
+    ),
     "./internal/adapters/gcsblob": ("TestStoreRoundTrip",),
 }
 
