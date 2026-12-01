@@ -733,11 +733,12 @@ func (s *lifecycleOutboxStore) MarkFailed(ctx context.Context, id, lastErr strin
 // grants are restored the redelivered event must complete with exactly the
 // canonical single-success effects — no partial state from the failed attempt.
 //
-// Both tests wire the REAL investigate.Launcher over the REAL PG envelope and
-// launch stores, with a counting in-memory WorkflowProvider standing in for
-// GCW. Production wiring currently leaves Processor.Launcher nil (cmd/api and
-// cmd/worker), so this exercises the launch-dedupe COMPONENT contract, not the
-// application wiring; the unwired launcher is recorded as a known limitation.
+// The full-chain tests build through BuildProductionProcessor with only the
+// workflow provider supplied, so the production constructor builds the REAL
+// investigate.Launcher over the REAL PG envelope and launch stores (the
+// counting in-memory provider stands in for GCW). The Tier-1 negative control
+// deliberately builds a bare worker.Processor and asserts RECEIVED, so it does
+// not touch the launch edge.
 // ---------------------------------------------------------------------------
 
 // lifecycleAckWindow is twice the emulator's effective ack deadline. The
