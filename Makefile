@@ -184,6 +184,9 @@ pre-commit:
 	$(UV_RUN) ruff check .
 	@echo "pre-commit: secret-pattern guard (shared with the security.yml static job)"
 	scripts/ci/check_secret_patterns.sh
+	@echo "pre-commit: dead-letter topic must have a durable subscriber (KL-21)"
+	python3 scripts/ci/check_dlq_subscription.py --self-test
+	python3 scripts/ci/check_dlq_subscription.py
 	@echo "pre-commit: live-provider credential guard (pull_request workflows)"
 	python3 scripts/ci/check_live_provider_workflow_secrets.py
 

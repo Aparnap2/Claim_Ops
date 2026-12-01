@@ -1,6 +1,12 @@
 # Pub/Sub topology: document.ingested topic, push subscription to the
 # worker service (OIDC), DLQ topic for poison messages after
-# push_max_delivery_attempts redeliveries.
+# push_max_delivery_attempts redeliveries, and a durable pull subscription on
+# that DLQ topic so exhausted messages are inspectable and replayable.
+#
+# KL-21: a topic with no subscription discards everything published to it.
+# The dead_letter_policy below forwarded messages into a topic nobody read,
+# so exhausted retries were silently lost. The dlq_pull subscription is the
+# operator surface; without it the dead-letter path is a no-op.
 
 resource "google_pubsub_topic" "documents" {
   name       = "document.ingested"
@@ -41,5 +47,32 @@ resource "google_pubsub_subscription" "worker_push" {
 
   expiration_policy {
     ttl = "" # never expire; an expired sub silently drops the pipeline
+  }
+}
+
+# Operator-facing DLQ. No push endpoint: messages are held, not delivered,
+# until an operator pulls them by hand (docs/runbooks/DLQ_REPLAY.md).
+#
+#   * ttl = "" is load-bearing. Google deletes an idle subscription after 31
+#     days by default. A DLQ is idle by construction, so the default policy
+#     would erase the evidence we just made durable.
+#   * 7d retention matches the source subscription, so a message cannot be
+#     replayed into a topic whose own retention already dropped the context.
+#   * No dead_letter_policy here: a DLQ that forwards to another DLQ only
+#     moves the loss one hop further away from the operator.
+resource "google_pubsub_subscription" "documents_dlq_pull" {
+  name  = "document.ingested-dlq-pull"
+  topic = google_pubsub_topic.documents_dlq.id
+
+  ack_deadline_seconds       = 600
+  message_retention_duration = "604800s" # 7d, same as the worker subscription
+
+  retry_policy {
+    minimum_backoff = "10s"
+    maximum_backoff = "600s"
+  }
+
+  expiration_policy {
+    ttl = "" # never expire: an idle DLQ subscription must not disappear
   }
 }

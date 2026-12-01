@@ -12,9 +12,10 @@ This milestone answers one question:
 > success when durable processing failed?
 
 P5 does not gate the current release decision by itself. It is expected to
-produce findings that become release blockers — the baseline in §3 already
-contains one (KL-21: the dead-letter topic has no subscriber, so dead letters
-are discarded).
+produce findings that become release blockers. The baseline measurement already
+produced two: KL-21 (the dead-letter topic had no subscriber, so dead letters
+were discarded) was fixed before the candidate SHA was frozen; KL-22 (the outbox
+retry budget resets on restart) is open and belongs to P5.1.
 
 ## 1. Scope
 
@@ -53,11 +54,11 @@ Sub-phases:
 | Metrics vocabulary | Ten counters. `http_request_duration_seconds` is a **sum**, not a histogram, so p50/p95/p99 are impossible by construction. No outbox backlog/age, worker outcome, launch success/failure, DB pool, or GCS series. | `apps/api/internal/metrics/metrics.go:10-24`, `:265-285` | PARTIAL |
 | Metrics exposure | `/metrics` is served unauthenticated and is explicitly in the tenant-skip list. | `apps/api/internal/app/app.go:69-72`; `apps/api/internal/middleware/tenant.go:17` | GAP (needs an exposure decision) |
 | Health | One static `{"ok":true}` handler used for every probe. No dependency check, no readiness/liveness split. Cloud Run services declare **no** startup or liveness probe. | `apps/api/internal/handlers/handlers.go:24-26`; `infra/terraform/run.tf` (no `probe` block) | GAP |
-| Dead-letter durability | `document.ingested-dlq` is a topic with **no subscription**. Pub/Sub discards messages published to a topic with no subscriber, so dead letters are dropped after `push_max_delivery_attempts`. No alert, no counter, no replay surface. | `infra/terraform/pubsub.tf:10-12`, `:37-40`; only subscription in the tree is `worker_push` | GAP — KL-21 |
+| Dead-letter durability | **Fixed during registration (KL-21).** `document.ingested-dlq-pull` is a pull subscription with a never-expire policy and 7-day retention; the structural guard fails if it disappears, and the emulator test proves pull → ack → no redelivery. Dead-letter **forwarding** is still unobserved (the emulator has no `dead_letter_policy`). | `infra/terraform/pubsub.tf`; `scripts/ci/check_dlq_subscription.py`; `dlq_pull_emulator_test.go`; `docs/runbooks/DLQ_REPLAY.md` | PARTIAL — no dead-letter counter or alert; forwarding is P6 |
 | Outbox retry budget | `publish_attempts` is persisted by `MarkFailed`, but the poison threshold is decided from an **in-memory** `attempts` map, and `ClaimUnpublished` does not filter on `publish_attempts`. A restart resets the budget; a quarantined row can cycle forever. | `apps/api/internal/outbox/dispatcher.go:62`, `:134-146`; `apps/api/internal/repository/postgres/outbox_repository.go:77-88` | GAP |
 | Terminal processing | `OutcomeTerminal` is acknowledged with HTTP 200 and a warning log. No error class, no attempt count, no durable failure record beyond the document status. | `apps/api/internal/app/pushevents.go:87-110` | GAP |
 | Alerts | `monitoring.googleapis.com` is enabled; no alert policy, notification channel, or dashboard exists in `infra/`. | `infra/terraform/apis.tf:12`; no `google_monitoring_*` resource | GAP |
-| Runbooks | No runbook tree exists. | `docs/runbooks/` absent | GAP |
+| Runbooks | One runbook exists (DLQ inspection and controlled replay). No runbook for outbox backlog, PG outage, GCS outage, launch reconciliation, or tenant-authorization incident. | `docs/runbooks/DLQ_REPLAY.md`; `docs/runbooks/README.md` | PARTIAL |
 | Correlation | Correlation and request IDs are attached by middleware and available via `observability.With(ctx)`. Per-event fields are inconsistent: `worker.push.*` logs carry tenant/message_id/error but no claim ID, attempt, or retryability. | `apps/api/internal/middleware/correlation.go:28-32`; `apps/api/internal/app/pushevents.go:97-118` | PARTIAL |
 
 Anything in this table that is not re-measured at the P5 candidate SHA is
@@ -73,13 +74,13 @@ record — never by a code pointer alone.
 | 1 | Error taxonomy implemented across API, ingestion, outbox, worker and workflow launch | type + table test asserting every classified error maps to a retry decision | GAP |
 | 2 | Retries bounded, jittered, and persisted where recovery requires it | test proving the budget survives process restart and that exhaustion is terminal | GAP |
 | 3 | Ack/Nack verified for transaction and crash windows | lifecycle + fault-injection tests (extend `internal/app/lifecycle_e2e_test.go`) | PARTIAL (P2.1 windows covered; dependency outages not) |
-| 4 | DLQ or durable terminal failure handling implemented **and tested** | subscription/topic retention in `pubsub.tf` + a test or documented replay producing a durable record | GAP — KL-21 |
+| 4 | DLQ or durable terminal failure handling implemented **and tested** | subscription/retention in `pubsub.tf` (done) + a counter/alert and a staging poison event proving forwarding | PARTIAL — KL-21 durable surface proven; forwarding + alert still open |
 | 5 | Structured logs include correlation IDs and error classification | assertion over emitted JSON for each lifecycle event | GAP |
 | 6 | Metrics cover API, outbox, messaging, worker, workflow, DB, GCS | `/metrics` fixture containing the named series, including a latency **histogram** | PARTIAL |
 | 7 | Distributed trace spans claim submission → workflow launch | trace assertion against a local collector (one trace ID, named spans per hop) | GAP |
 | 8 | Liveness, readiness and startup semantics implemented | separate endpoints + Cloud Run probes; test that liveness survives a DB outage and readiness fails | GAP |
-| 9 | Critical alerts have thresholds, owners and runbooks | alert definitions in `infra/` + `docs/runbooks/*` with owner and escalation | GAP |
-| 10 | Fault-injection tests demonstrate recovery from dependency outages | PG down, Pub/Sub down, GCS down, each restored; no lost committed work | GAP |
+| 9 | Critical alerts have thresholds, owners and runbooks | alert definitions in `infra/` + `docs/runbooks/*` with owner and escalation | GAP — one runbook exists, zero alerts |
+| 10 | Fault-injection tests demonstrate recovery from dependency outages | PG down, Pub/Sub down, GCS down, each restored; no lost committed work | PARTIAL — a real Pub/Sub-down case exists (`internal/app/infra_matrix_pubsub_down_live_test.go`) but is excluded from CI; PG-down and GCS-down are absent |
 | 11 | No lost committed work or duplicate authoritative transitions | invariant assertions over the four crash windows + duplicate/out-of-order delivery | PARTIAL (P2.1) |
 | 12 | No sensitive document content or credentials in telemetry | redaction test + log/metric field audit | GAP |
 | 13 | Operator can distinguish business exception from infrastructure failure | documented queue/state contract: missing-evidence, processing, retry-scheduled, failed, launched, launch-pending, reconcile-required | GAP |
@@ -104,6 +105,7 @@ posture and M8 live qualification (`docs/specs/06_PROGRESS.md` ladder, P3
 record). Starting P5.1 against an unmerged branch would produce evidence bound
 to a SHA that cannot be released, which is the defect P3 was written to prevent.
 
-Recommended first slice: **P5.1 + KL-21**, because a dead-letter topic with no
-subscriber means criterion 4 cannot be claimed at any SHA, and every later
-fault-injection result would be unobservable.
+Recommended first slice: **P5.1 + KL-22**. KL-21 (the durable dead-letter
+surface) was fixed before the candidate SHA was frozen, so dead-letter
+observations are no longer lost; KL-22 is the remaining retry-contract decision
+and must not be patched mechanically.

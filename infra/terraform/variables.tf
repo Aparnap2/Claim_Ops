@@ -74,6 +74,12 @@ variable "push_audience" {
   default     = "claimops-worker"
 }
 
+variable "dlq_operator_members" {
+  description = "IAM members (e.g. group:oncall@example.com) allowed to inspect and replay the dead-letter queue. Empty by default: no principal gets DLQ access until an owner names one. See docs/runbooks/DLQ_REPLAY.md."
+  type        = list(string)
+  default     = []
+}
+
 variable "workflows_host" {
   description = "Workflow provider base URL (or host:port). Required when env=prod: the service refuses to boot without it (KL-19 fail-closed). P6 must supply a reachable, authenticated endpoint; empty keeps the local emulator default in non-prod."
   type        = string

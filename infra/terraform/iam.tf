@@ -74,3 +74,25 @@ resource "google_pubsub_subscription_iam_member" "dlq_agent_ack" {
   role         = "roles/pubsub.subscriber"
   member       = "serviceAccount:service-${data.google_project.project.number}@gcp-sa-pubsub.iam.gserviceaccount.com"
 }
+
+# Operator access to the DLQ (KL-21). Least privilege, and empty by default:
+#   * subscriber on the DLQ subscription is what pull-and-ack needs;
+#   * publisher on the source documents topic is what controlled replay needs
+#     (republish, then ack) — it is NOT granted on the DLQ topic, so an
+#     operator cannot forge entries into the archive they are auditing.
+# Owner sets var.dlq_operator_members; see docs/runbooks/DLQ_REPLAY.md.
+resource "google_pubsub_subscription_iam_member" "dlq_operator_read" {
+  for_each = toset(var.dlq_operator_members)
+
+  subscription = google_pubsub_subscription.documents_dlq_pull.name
+  role         = "roles/pubsub.subscriber"
+  member       = each.value
+}
+
+resource "google_pubsub_topic_iam_member" "dlq_operator_replay" {
+  for_each = toset(var.dlq_operator_members)
+
+  topic  = google_pubsub_topic.documents.name
+  role   = "roles/pubsub.publisher"
+  member = each.value
+}
