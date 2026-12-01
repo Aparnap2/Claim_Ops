@@ -240,6 +240,17 @@ SHA. After the record was written, KL-19 was remediated on the stacked branch
   `Launches=1`, and one execution with unchanged canonical snapshots
   (`Status:EXCEPTION Version:5 Events:5 Audit:4 ClaimOutbox:2`).
 
+### Advisory drift during remediation
+
+The Go vulnerability database moved after this record was written:
+`GO-2026-6974` (CVE-2026-128085) affects `go.opentelemetry.io/otel/sdk` and
+`go.opentelemetry.io/otel/trace` v1.45.0 — the versions present at `2374666` —
+and is reachable through the Pub/Sub subscriber/publisher and
+`http.Client.Do`. §3's "0 reachable" is therefore true of the scan that ran,
+not of the library versions. `be4880d` bumps the otel modules to v1.47.0;
+`govulncheck` v1.9.0 on `go1.27.4` reports zero reachable vulnerabilities on
+the remediation branch.
+
 This does **not** change the verdict for `2374666`, and it does not qualify a
 release. The remaining provider gap is real-GCP authentication and behaviour
 (KL-15 / P6), and no `release-gate` run exists on any merged SHA.
