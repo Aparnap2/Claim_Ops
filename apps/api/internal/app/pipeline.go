@@ -1,19 +1,29 @@
 package app
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
 	httpadapter "claimops-api/internal/adapters/http"
 	workeradapter "claimops-api/internal/adapters/worker"
 	"claimops-api/internal/extract"
 	"claimops-api/internal/invest"
+	"claimops-api/internal/investigate"
 	"claimops-api/internal/parser"
 	"claimops-api/internal/ports"
 	"claimops-api/internal/verifywrap"
 	"claimops-api/internal/worker"
+	"claimops-api/internal/workflow"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// ErrLauncherUnconfigured reports a processor construction that would be
+// unable to launch an investigation. It is a construction-time contract
+// error, not a request-time one: production entrypoints must fail fast
+// instead of running with a silently disabled launch edge (KL-19).
+var ErrLauncherUnconfigured = errors.New("app: investigation launcher is not configured")
 
 // ProcessorDeps bundles what the deterministic document pipeline needs.
 // Both entrypoints (cmd/api pull loop, cmd/worker push endpoint) build
@@ -24,6 +34,12 @@ import (
 // ScopeAllowTools, ScopeMaxCalls, ScopeDeadlineMs) are optional and read
 // ONLY by BuildFullProcessor: nil/zero selects the documented adapter
 // defaults. BuildProcessor ignores them, so Tier-1 behavior is unchanged.
+//
+// Launcher/Workflows/WorkflowID arm the S6 persist-then-launch edge and are
+// likewise read only by BuildFullProcessor. Exactly one of Launcher and
+// Workflows is required by BuildProductionProcessor; BuildFullProcessor
+// tolerates neither being set for tests that intentionally exercise a
+// launch-disabled processor.
 type ProcessorDeps struct {
 	Blobs         ports.BlobStore
 	Pool          *pgxpool.Pool
@@ -57,6 +73,18 @@ type ProcessorDeps struct {
 	// credential (S5/APA-26 webauth mint). Empty disables minting; the
 	// launch argument then omits expire fields.
 	WebhookSecret string
+	// Launcher is the investigation launch boundary. When nil and
+	// Workflows is set, BuildFullProcessor constructs the production
+	// launcher over the PG envelope/launch stores and Pool. Tests inject
+	// a fake here; entrypoints use Workflows instead.
+	Launcher worker.InvestigationLauncher
+	// Workflows is the provider the launcher starts executions on.
+	// Non-nil with a nil Launcher selects the PG-backed
+	// investigate.Launcher (the production wiring).
+	Workflows workflow.WorkflowProvider
+	// WorkflowID overrides the worker's default launch workflow. Empty
+	// keeps worker.defaultWorkflowID ("claim-investigation").
+	WorkflowID string
 }
 
 // BuildProcessor wires the Tier-1 pipeline: GCS-backed fetch, idempotent
@@ -138,6 +166,17 @@ func BuildFullProcessor(d ProcessorDeps) (*FullProcessor, error) {
 	for k, v := range reg {
 		cp[k] = v
 	}
+	launcher := d.Launcher
+	if launcher == nil && d.Workflows != nil {
+		if d.Pool == nil {
+			return nil, fmt.Errorf("app: launcher over workflow provider needs a database pool: %w", ErrLauncherUnconfigured)
+		}
+		launcher = investigate.NewLauncher(
+			investigate.NewPGEnvelopeStore(d.Pool),
+			d.Workflows,
+			investigate.NewPGLaunchStore(d.Pool),
+		)
+	}
 	proc := BuildProcessor(d)
 	proc.Parser = p
 	proc.Extractors = cp
@@ -145,6 +184,8 @@ func BuildFullProcessor(d ProcessorDeps) (*FullProcessor, error) {
 	proc.ScopeMaxCalls = maxCalls
 	proc.ScopeDeadlineMs = deadlineMs
 	proc.WebhookSecret = d.WebhookSecret
+	proc.Launcher = launcher
+	proc.WorkflowID = d.WorkflowID
 	return &FullProcessor{
 		Processor:       proc,
 		Parser:          p,
@@ -154,4 +195,21 @@ func BuildFullProcessor(d ProcessorDeps) (*FullProcessor, error) {
 		ScopeMaxCalls:   maxCalls,
 		ScopeDeadlineMs: deadlineMs,
 	}, nil
+}
+
+// BuildProductionProcessor is the entrypoint constructor. It adds ONE
+// fail-closed requirement to BuildFullProcessor: a production processor
+// must be able to launch the investigation workflow. A nil launcher and a
+// nil workflow provider is a misconfiguration, not a degraded mode — the
+// pre-fix behavior of silently skipping the launch left insufficient-
+// evidence claims stranded at EXCEPTION with no investigation, no launch
+// row, and no timeout credential (KL-19, GitHub #208).
+//
+// cmd/api and cmd/worker both call this, so the production wiring cannot
+// drift between the pull and push transports.
+func BuildProductionProcessor(d ProcessorDeps) (*FullProcessor, error) {
+	if d.Launcher == nil && d.Workflows == nil {
+		return nil, fmt.Errorf("app: no launcher or workflow provider supplied; refusing to build a processor that cannot launch: %w", ErrLauncherUnconfigured)
+	}
+	return BuildFullProcessor(d)
 }

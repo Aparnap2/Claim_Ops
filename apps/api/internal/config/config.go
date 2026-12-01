@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 )
 
 // Config holds the runtime configuration for the Go API edge.
@@ -82,6 +83,18 @@ func Load() (Config, error) {
 	}
 	if cfg.GCPProject == "" {
 		return Config{}, fmt.Errorf("GCP_PROJECT must not be empty")
+	}
+	// KL-19: the worker's investigation launch edge is not optional in
+	// production. An empty host used to select a provider pointing at
+	// localhost, which fails every launch at runtime; require the endpoint
+	// explicitly rather than booting a processor that cannot launch.
+	if host := strings.TrimSpace(cfg.WorkflowsEmulatorHost); host == "" {
+		if cfg.AppEnv == "prod" {
+			return Config{}, fmt.Errorf("WORKFLOWS_EMULATOR_HOST must be set with APP_ENV=prod: the investigation launcher cannot be unconfigured")
+		}
+	} else if strings.Contains(host, "://") &&
+		!strings.HasPrefix(host, "http://") && !strings.HasPrefix(host, "https://") {
+		return Config{}, fmt.Errorf("invalid WORKFLOWS_EMULATOR_HOST %q: only http:// or https:// endpoints are supported", host)
 	}
 	switch cfg.PushAuthMode {
 	case "none":

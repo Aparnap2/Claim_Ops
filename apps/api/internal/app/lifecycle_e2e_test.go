@@ -57,7 +57,6 @@ import (
 	"claimops-api/internal/claims"
 	"claimops-api/internal/handlers"
 	"claimops-api/internal/ingest"
-	"claimops-api/internal/investigate"
 	"claimops-api/internal/outbox"
 	"claimops-api/internal/parser/liteparse"
 	"claimops-api/internal/repository/postgres"
@@ -1110,21 +1109,24 @@ func newLifecycleRigWithPool(t *testing.T, pool *pgxpool.Pool) *lifecycleRig {
 func (r *lifecycleRig) newProcessor(t *testing.T) *worker.Processor {
 	t.Helper()
 	liteParser := liteparse.New(liteparse.NewExecRunner(lifecyclePyBin, lifecycleShimPath, 0), 0)
-	full, err := BuildFullProcessor(ProcessorDeps{
+	full, err := BuildProductionProcessor(ProcessorDeps{
 		Blobs:         r.blobs,
 		Pool:          r.pool,
 		PolicyBaseURL: mockoonURL(),
 		Parser:        liteParser,
+		// KL-19: pass only the provider. The production constructor builds
+		// the launcher over the real PG envelope/launch stores, so these
+		// lifecycle proofs exercise the entrypoint's construction path
+		// instead of a hand-wired launcher.
+		Workflows:  r.provider,
+		WorkflowID: "claim-investigation",
 	})
 	if err != nil {
-		t.Fatalf("BuildFullProcessor: %v", err)
+		t.Fatalf("BuildProductionProcessor: %v", err)
 	}
-	full.Processor.WorkflowID = "claim-investigation"
-	full.Processor.Launcher = investigate.NewLauncher(
-		investigate.NewPGEnvelopeStore(r.pool),
-		r.provider,
-		investigate.NewPGLaunchStore(r.pool),
-	)
+	if full.Processor.Launcher == nil {
+		t.Fatal("production processor launcher is nil: launch edge is not wired")
+	}
 	return full.Processor
 }
 
